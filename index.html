@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>2026 聖誕養生局</title>
 <meta name="claude:search" content="聖誕交換禮物派對網頁，主題是健康養生。參加者輸入名字並登記三組注音密碼形容自己的禮物，當天主持人在猜謎舞台揭曉答案、發放養生幣，再用養生幣在動畫拍賣會競標神秘禮物。深綠與紅色的聖誕風格，有膠囊做成的聖誕樹、飄雪、木槌成交動畫與彩帶。">
+<script>
+/* ======== 多人連線設定（放在 GitHub Pages 時要填） ========
+   1. 把 Apps Script 部署後拿到的網址（https://script.google.com/macros/s/.../exec）貼到 appsScript 的引號裡
+   2. hostKey 改成只有主持人知道的暗號；主持人用「網址?host=暗號」打開就會出現控制台
+   3. 想先自己測試：網址加上 ?local=1 會改用本機模式（多開幾個分頁可以模擬多人） */
+window.PARTY_CONFIG = {
+  appsScript: "https://script.google.com/macros/s/AKfycbyXvmXeoXiUlg7zWm9-G5vRXo6EgC6K2q-RSBwXPjMm1qsuL6FZZExXs6OKUUado5J_/exec",
+  hostKey: "cxcx"
+};
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
 <style>
@@ -312,6 +322,7 @@ function localStore(){
   const save=()=>{try{localStorage.setItem('xmas26-data',JSON.stringify(data))}catch(e){}};
   const list=c=>Object.entries(data[c]).map(([id,v])=>({id,...v}));
   const emit=c=>(subs[c]||[]).forEach(f=>f(list(c)));
+  addEventListener('storage',e=>{if(e.key!=='xmas26-data')return;try{const d=JSON.parse(e.newValue||'{}');for(const k in data){data[k]=d[k]||{};emit(k)}}catch(x){}});
   return{sub(c,f){(subs[c]=subs[c]||[]).push(f);f(list(c))},
     async set(c,id,v){data[c][id]=JSON.parse(JSON.stringify(v));save();emit(c)},
     async del(c,id){delete data[c][id];save();emit(c)}};
@@ -321,8 +332,32 @@ function dbStore(db){
     set:(c,id,v)=>db.doc(c+'/'+id).set(v),
     del:(c,id)=>db.doc(c+'/'+id).delete()};
 }
+function gasStore(url){
+  const data={gifts:{},players:{},state:{},answers:{}},subs={};let v=-1,writing=0,wseq=0,timer=0,polling=false,fails=0;
+  const list=c=>Object.entries(data[c]||{}).map(([id,x])=>({...x,id}));
+  const emit=c=>(subs[c]||[]).forEach(f=>f(list(c)));
+  async function call(body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),redirect:'follow'});
+    if(!r.ok)throw new Error('連線失敗（'+r.status+'）');const j=await r.json();if(!j.ok)throw new Error(j.error||'後端錯誤');return j}
+  function offline(on){$('#status').textContent=on?'📡 連線中斷，重試中…':(isHost?'☁️ 多人連線・主持人':'☁️ 多人連線')}
+  async function poll(){if(polling)return;polling=true;
+    try{const seq=wseq,j=await call({op:'get',v});fails=0;offline(false);
+      if(j.state&&!writing&&seq===wseq){v=j.v;for(const c in data){data[c]=j.state[c]||{};emit(c)}}
+      else if(!j.state)v=j.v}
+    catch(e){if(++fails>=3)offline(true)}
+    finally{polling=false;clearTimeout(timer);timer=setTimeout(poll,document.hidden?15000:fails?Math.min(10000,2000*fails):2000)}}
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){clearTimeout(timer);timer=setTimeout(poll,0)}});
+  async function send(body,apply){writing++;wseq++;apply();
+    try{await call(body)}catch(e){v=-1;throw e}finally{writing--;wseq++;clearTimeout(timer);timer=setTimeout(poll,300)}}
+  return{ready:poll(),
+    sub(c,f){(subs[c]=subs[c]||[]).push(f);f(list(c))},
+    set:(c,id,x)=>send({op:'set',c,id,data:x},()=>{data[c][id]=JSON.parse(JSON.stringify(x));emit(c)}),
+    del:(c,id)=>send({op:'del',c,id},()=>{delete data[c][id];emit(c)})};
+}
+function hostByKey(){const key=(window.PARTY_CONFIG||{}).hostKey;if(!key)return false;
+  const q=new URLSearchParams(location.search).get('host');
+  try{if(q!==null){if(q===key)localStorage.setItem('xmas26-host','1');else localStorage.removeItem('xmas26-host')}return localStorage.getItem('xmas26-host')==='1'}catch(e){return q===key}}
 const strip=o=>{const{id,...r}=o;return r};
-async function put(c,id,v){try{await store.set(c,id,v);return true}catch(e){toast('存不進去：你可能還沒有「可互動」權限，請主辦人邀請你。('+(e&&e.message||e)+')',6000);return false}}
+async function put(c,id,v){try{await store.set(c,id,v);return true}catch(e){toast((mode==='gas'?'存不進去，請檢查網路，或請主辦人確認 Apps Script 部署設定。':'存不進去：你可能還沒有「可互動」權限，請主辦人邀請你。')+'('+(e&&e.message||e)+')',6000);return false}}
 
 /* ---------- 分頁 ---------- */
 const VIEWS=['rules','register','wall','guess','auction','coins','games'];
@@ -551,12 +586,14 @@ function renderAll(){renderWall();renderGuess();renderAuction();renderCoins();re
 route();toggleHost();renderAll();
 (async()=>{
   let db=null,user=null;const wait=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
-  if(window.claude&&typeof window.claude.use==='function'){
+  const gurl=((window.PARTY_CONFIG||{}).appsScript||'').trim(),forceLocal=/[?&]local=1/.test(location.search);
+  if(gurl&&!forceLocal){isHost=hostByKey();store=gasStore(gurl);mode='gas';await store.ready}
+  if(mode!=='gas'&&!forceLocal&&window.claude&&typeof window.claude.use==='function'){
     [db,user]=await Promise.all([Promise.race([claude.use('db'),wait(10000)]).catch(()=>null),Promise.race([claude.use('user'),wait(10000)]).catch(()=>null)])}
-  if(db){store=dbStore(db);mode='cloud'}else store=localStore();
+  if(mode==='gas'){}else if(db){store=dbStore(db);mode='cloud'}else store=localStore();
   if(user){try{me=await user.id()}catch(e){}try{isHost=!!(await user.isOwner())||!!(await user.canEdit())}catch(e){isHost=false}}
-  if(!me)me=localId();if(mode==='local')isHost=true;
-  $('#status').textContent=mode==='cloud'?(isHost?'☁️ 共享中・主持人':'☁️ 共享中'):'📱 本機模式';
+  if(!me)me=localId();if(mode==='local')isHost=true;if(mode==='gas')isHost=hostByKey();
+  $('#status').textContent=mode==='local'?'📱 本機模式':(isHost?'☁️ 多人連線・主持人':'☁️ 多人連線');
   if(mode==='local')toast('目前是本機模式：資料只存在這台裝置，適合主持人一台螢幕帶全場。',5000);
   toggleHost();
   store.sub('gifts',l=>{S.gifts=l;renderWall();renderGuess();renderAuction();renderMine()});
