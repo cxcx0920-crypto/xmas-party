@@ -7,14 +7,23 @@
 <meta name="claude:search" content="聖誕交換禮物派對網頁，主題是健康養生。參加者輸入名字並登記三組注音密碼形容自己的禮物，當天主持人在猜謎舞台揭曉答案、發放養生幣，再用養生幣在動畫拍賣會競標神秘禮物。深綠與紅色的聖誕風格，有膠囊做成的聖誕樹、飄雪、木槌成交動畫與彩帶。">
 <script>
 /* ======== 多人連線設定（放在 GitHub Pages 時要填） ========
-   1. 把 Apps Script 部署後拿到的網址（https://script.google.com/macros/s/.../exec）貼到 appsScript 的引號裡
+   0. 想要「即時」同步（推薦）：把 Firebase 的 firebaseConfig 整段貼到 firebase: 後面（取代 null），就會優先用 Firebase
+   1. 或者：把 Apps Script 部署後拿到的網址（https://script.google.com/macros/s/.../exec）貼到 appsScript 的引號裡
    2. hostNames 填主持人的名字：在網頁右上角「👤」輸入這個名字（或用這個名字登記禮物）就會變成主持人
       hostKey 是備用暗號：用「網址?host=暗號」打開也會變成主持人
    3. 想先自己測試：網址加上 ?local=1 會改用本機模式（多開幾個分頁可以模擬多人） */
 window.PARTY_CONFIG = {
-  appsScript: "https://script.google.com/macros/s/AKfycbyXvmXeoXiUlg7zWm9-G5vRXo6EgC6K2q-RSBwXPjMm1qsuL6FZZExXs6OKUUado5J_/exec",
+  firebase: {
+    apiKey: "AIzaSyCZqTjZXbuA7nYFvWDUEDkgE3nMrzHNDfo",
+    authDomain: "xmas-party-e4bc0.firebaseapp.com",
+    projectId: "xmas-party-e4bc0",
+    storageBucket: "xmas-party-e4bc0.firebasestorage.app",
+    messagingSenderId: "2580474264",
+    appId: "1:2580474264:web:ee7901afda3c6c79f823ed"
+  };,
+  appsScript: "",
   hostNames: ["Sean"],
-  hostKey: "Sean"
+  hostKey: "santa100"
 };
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -34,7 +43,7 @@ h2{font-size:clamp(26px,4vw,36px);line-height:1.1;margin:0 0 8px}
 h3{margin:0 0 6px;font-size:20px}
 .band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.wrap{max-width:1180px;margin:auto}
 .btn{font:inherit;font-weight:700;min-height:44px;padding:8px 18px;border-radius:999px;border:0;cursor:pointer;background:var(--red);color:#fff;transition:transform .12s}
-.btn:active{transform:scale(.95)}.btn.g{background:var(--pine2)}.btn.o{background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}.btn.y{background:var(--gold);color:#3a2a00}.btn.s{min-height:36px;padding:4px 12px;font-size:14px}
+.btn:active{transform:scale(.95)}.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}.btn.g{background:var(--pine2)}.btn.o{background:transparent;color:inherit;box-shadow:inset 0 0 0 2px currentColor}.btn.y{background:var(--gold);color:#3a2a00}.btn.s{min-height:36px;padding:4px 12px;font-size:14px}
 .btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.tab:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--ink)}
 .card{background:var(--card);border-radius:20px;padding:20px;box-shadow:0 1px 0 var(--line),0 8px 24px #0f3b2c14}
@@ -227,10 +236,10 @@ input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px 12px;b
 </style>
 <section id="v-auction" class="band view"><div class="wrap">
   <h2>養生拍賣會</h2>
-  <p class="mute" style="font-size:16px">主持人選一份禮物開拍，喊價後按「一次、兩次、成交」。得標者自動扣幣。</p>
+  <p class="mute" style="font-size:16px">主持人開拍後，大家用自己手機按加價。主持人喊「一次、兩次、成交」，得標者自動扣幣。</p>
   <div class="auc">
     <div class="astage" id="aStage"></div>
-    <div class="card hostonly" id="aHost"></div>
+    <div style="display:grid;gap:16px"><div class="card" id="aMine"></div><div class="card hostonly" id="aHost"></div></div>
   </div>
 </div></section>
 
@@ -333,6 +342,14 @@ function dbStore(db){
     set:(c,id,v)=>db.doc(c+'/'+id).set(v),
     del:(c,id)=>db.doc(c+'/'+id).delete()};
 }
+async function fireStore(cfg){
+  const B='https://www.gstatic.com/firebasejs/10.12.2/';
+  const app=await import(B+'firebase-app.js'),F=await import(B+'firebase-firestore.js');
+  const fs=F.getFirestore(app.initializeApp(cfg));
+  return{sub(c,f){F.onSnapshot(F.collection(fs,c),s=>f(s.docs.map(d=>({...d.data(),id:d.id}))),e=>{conn='off';setStatus();toast('讀取失敗：'+(e&&e.message||e))})},
+    set:(c,id,v)=>F.setDoc(F.doc(fs,c,id),v),
+    del:(c,id)=>F.deleteDoc(F.doc(fs,c,id))};
+}
 function gasStore(url){
   const data={gifts:{},players:{},state:{},answers:{}},subs={};let v=-1,writing=0,wseq=0,timer=0,polling=false,fails=0;
   const list=c=>Object.entries(data[c]||{}).map(([id,x])=>({...x,id}));
@@ -364,7 +381,7 @@ function hostByKey(){const key=(window.PARTY_CONFIG||{}).hostKey;if(!key)return 
   const q=new URLSearchParams(location.search).get('host');
   try{if(q!==null){if(q===key)localStorage.setItem('xmas26-host','1');else localStorage.removeItem('xmas26-host')}return localStorage.getItem('xmas26-host')==='1'}catch(e){return q===key}}
 const strip=o=>{const{id,...r}=o;return r};
-async function put(c,id,v){try{await store.set(c,id,v);return true}catch(e){toast((mode==='gas'?'存不進去，請檢查網路，或請主辦人確認 Apps Script 部署設定。':'存不進去：你可能還沒有「可互動」權限，請主辦人邀請你。')+'('+(e&&e.message||e)+')',6000);return false}}
+async function put(c,id,v){try{await store.set(c,id,v);return true}catch(e){toast((mode==='gas'?'存不進去，請檢查網路，或請主辦人確認 Firebase / Apps Script 設定。':'存不進去：你可能還沒有「可互動」權限，請主辦人邀請你。')+'('+(e&&e.message||e)+')',6000);return false}}
 
 /* ---------- 分頁 ---------- */
 const VIEWS=['rules','register','wall','guess','auction','coins','games'];
@@ -505,41 +522,70 @@ $('#pStart').onclick=async()=>{const a=+$('#startAmt').value||0;for(const p of S
 
 /* ---------- 拍賣會 ---------- */
 const setA=v=>put('state','auction',{...strip(S.auction||{}),...v,at:Date.now()});
+const round=()=>{const A=S.auction||{};return A.gid&&A.round?A.gid+'|'+A.round:''};
+function bids(){const r=round();if(!r)return[];return S.answers.filter(x=>x.kind==='bid'&&x.a===r).sort((x,y)=>(y.amt-x.amt)||(x.at-y.at))}
+const top=()=>bids()[0]||null;
+const bidNm=b=>{const p=S.players.find(x=>x.id===b.pid);return p?p.name:b.name||'神秘人'};
+let lastTop='',aSig='';
+async function placeBid(pid,amt){const A=S.auction||{},g=S.gifts.find(x=>x.id===A.gid),p=S.players.find(x=>x.id===pid),t=top();
+  if(!g||!['live','going1','going2'].includes(A.phase))return toast('現在不能出價');
+  if(!p)return toast('先在右上角輸入名字，並請主持人發養生幣');
+  if(pid===g.id)return toast('不能標自己送的禮物啦 😆');
+  if(!(amt>0)||amt<=(t?.amt||0))return toast('要比目前最高價 '+(t?.amt||0)+' 還高');
+  if(amt>(+p.coins||0))return toast(`養生幣不夠，${p.name} 只有 ${+p.coins||0}`);
+  if(t&&t.pid===pid)return toast('你已經是最高價了！');
+  if(await put('answers','b_'+pid,{kind:'bid',a:round(),pid,name:p.name,amt,at:Date.now()}))burst(20)}
 function renderAuction(){const A=S.auction||{phase:'idle'},g=S.gifts.find(x=>x.id===A.gid),n=g?gno(g.id):1,live=g&&A.phase!=='idle';
+  const sold=A.phase==='sold',t=sold?{amt:+A.bid||0,pid:A.bidder}:top(),bl=bids();
   const label={live:'競標中',going1:'一次！',going2:'兩次！',sold:'成交！'}[A.phase]||'等待開拍';
   $('#aStage').innerHTML=`<div style="margin-top:28px" class="wk">${live?`神秘禮物 #${n}`:'養生拍賣會'}</div>
     <div style="margin:10px auto">${giftSVG(n,130)}</div>
-    ${live?`${(g.codes||[]).map(c=>'<div style="margin:4px 0">'+zyTiles(c)+'</div>').join('')}${g.extra&&(g.hint||A.phase==='sold')?`<p style="opacity:.9">💡 ${esc(g.extra)}</p>`:''}
-      <div style="margin-top:12px;opacity:.85">${esc(label)}・目前最高</div><div class="bid" id="bidN"><span class="coin"></span>${+A.bid||0}</div>
-      <div style="font-size:20px;font-weight:700">${A.bidder?esc(pname(A.bidder))+' 舉牌！':'還沒有人出價'}</div>`
+    ${live?`${(g.codes||[]).map(c=>'<div style="margin:4px 0">'+zyTiles(c)+'</div>').join('')}${g.extra&&(g.hint||sold)?`<p style="opacity:.9">💡 ${esc(g.extra)}</p>`:''}
+      <div style="margin-top:12px;opacity:.85">${esc(label)}・目前最高</div><div class="bid" id="bidN"><span class="coin"></span>${t?t.amt:0}</div>
+      <div style="font-size:20px;font-weight:700">${t&&t.pid?esc(t.name&&!S.players.find(x=>x.id===t.pid)?t.name:pname(t.pid))+(sold?' 得標！':' 舉牌！'):'還沒有人出價'}</div>
+      ${!sold&&bl.length>1?`<div style="margin-top:10px;font-size:14px;opacity:.8">${bl.slice(1,5).map(x=>esc(bidNm(x))+' '+x.amt).join('・')}</div>`:''}`
       :`<p>主持人選一份禮物後開拍<br>大家準備好養生幣！</p>`}
     <div class="callout" id="call"></div>`;
-  if(S.animOK&&A.bid!==lastBid&&A.bid>0)$('#bidN')?.classList.add('bump');
-  if(S.animOK&&A.phase!==lastPhase){if(A.phase==='going1')callout('一次！');if(A.phase==='going2')callout('兩次！');if(A.phase==='sold'&&g)soldShow(g,A)}
-  lastPhase=A.phase;lastBid=A.bid;
+  const tk=t?t.pid+':'+t.amt:'';
+  if(S.animOK&&tk!==lastTop&&t&&!sold){$('#bidN')?.classList.add('bump');if(lastTop)callout(bidNm(t)+' '+t.amt+'！');
+    if(isHost&&(A.phase==='going1'||A.phase==='going2'))setA({phase:'live'})}
+  lastTop=tk;
+  if(S.animOK&&A.phase!==lastPhase){if(A.phase==='going1')callout('一次！');if(A.phase==='going2')callout('兩次！');if(sold&&g)soldShow(g,A)}
+  lastPhase=A.phase;
+  renderMyBid(A,g,t);
   if(!isHost)return;
   const unsold=sorted().filter(x=>!x.sold);
   $('#aHost').innerHTML=`<h3>主持人控制台</h3>
     <div class="row"><select id="aSel" style="flex:1 1 180px"><option value="">選擇要拍賣的禮物</option>${unsold.map(x=>`<option value="${esc(x.id)}" ${x.id===A.gid?'selected':''}>神秘禮物 #${gno(x.id)}</option>`).join('')}</select><button class="btn g" id="aOpen">開拍</button></div>
-    ${live&&A.phase!=='sold'?`<p class="mute" style="margin:14px 0 6px">1. 誰舉牌？（送禮人不能標自己的）</p>
+    ${live&&!sold?`<p class="mute" style="margin:14px 0 6px">大家用自己手機加價。有人沒帶手機？點他的名字再加價幫他舉牌：</p>
     <div class="pods">${S.players.map(p=>`<button class="pod ${S.sel===p.id?'on':''}" data-sel="${esc(p.id)}" ${p.id===g.id?'disabled':''}>${esc(p.name)}<small><span class="coin"></span>${+p.coins||0}</small></button>`).join('')}</div>
-    <p class="mute" style="margin:14px 0 6px">2. 加價</p>
-    <div class="row">${[5,10,30,50].map(d=>`<button class="btn s y" data-inc="${d}">+${d}</button>`).join('')}<input id="aCustom" type="number" min="1" placeholder="自訂總價" style="width:120px"><button class="btn s g" id="aSet">喊價</button></div>
-    <p class="mute" style="margin:14px 0 6px">3. 落槌</p>
+    <div class="row" style="margin-top:8px">${[5,10,30,50].map(d=>`<button class="btn s y" data-inc="${d}">+${d}</button>`).join('')}</div>
+    <p class="mute" style="margin:14px 0 6px">落槌（有人加價會自動回到「競標中」）</p>
     <div class="row"><button class="btn o s" data-ph="going1">一次！</button><button class="btn o s" data-ph="going2">兩次！</button><button class="btn" id="aSold">成交 🔨</button><button class="btn o s" id="aCancel">流標</button></div>`
-    :A.phase==='sold'?`<p>已成交！選下一份禮物繼續。</p>`:''}`;
+    :sold?`<p>已成交！選下一份禮物繼續。</p>`:''}`;
   toggleHost()}
+function renderMyBid(A,g,t){const box=$('#aMine'),p=S.players.find(x=>x.id===me),open=g&&['live','going1','going2'].includes(A.phase);
+  const sig=[open?round():'',p?p.coins:'-',t?t.pid+':'+t.amt:'',g&&p&&p.id===g.id?1:0].join('|');if(sig===aSig)return;aSig=sig;
+  const mine=t&&t.pid===me,cur=t?.amt||0;
+  box.innerHTML=!p?`<h3>我要出價</h3><p class="mute">先點右上角「👤」輸入名字（要跟登記禮物的名字一樣），主持人發了養生幣就能出價。</p>`
+  :`<h3>我要出價</h3><p style="margin:0 0 10px">我的養生幣：<b style="font-size:22px"><span class="coin"></span>${+p.coins||0}</b></p>
+   ${!open?'<p class="mute">等主持人開拍……</p>':p.id===g.id?'<p class="mute">這是你送的禮物，坐著看大家搶吧 😎</p>'
+   :`${mine?'<p class="ok" style="font-size:18px">👑 你目前是最高價！</p>':''}
+    <div class="row">${[5,10,30,50].map(d=>`<button class="btn y" data-my="${cur+d}" ${cur+d>(+p.coins||0)||mine?'disabled':''}>+${d}<small style="display:block;font-size:11px;font-weight:400">出 ${cur+d}</small></button>`).join('')}</div>
+    <form class="row" id="myBidF" style="margin-top:10px"><input id="myBidI" type="number" min="${cur+1}" max="${+p.coins||0}" placeholder="自己喊個價" style="flex:1 1 120px"><button class="btn" ${mine?'disabled':''}>舉牌！</button></form>
+    <button class="btn o s" data-my="${+p.coins||0}" style="margin-top:10px" ${(+p.coins||0)<=cur||mine?'disabled':''}>All in 梭哈 ${+p.coins||0}</button>`}`;
+  const f=$('#myBidF');if(f)f.onsubmit=e=>{e.preventDefault();placeBid(me,+$('#myBidI').value||0)}}
+$('#aMine').addEventListener('click',e=>{const b=e.target.closest('[data-my]');if(b)placeBid(me,+b.dataset.my)});
 $('#aHost').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const A=S.auction||{};
-  if(b.id==='aOpen'){const gid=$('#aSel').value;if(!gid)return toast('先選一份禮物');const g=S.gifts.find(x=>x.id===gid);if(g?.extra)await put('gifts',gid,{...strip(g),hint:true});S.sel='';return setA({phase:'live',gid,bid:0,bidder:''})}
-  if(b.dataset.sel){S.sel=b.dataset.sel;return renderAuction()}
-  const bidTo=v=>{if(!S.sel)return toast('先點選舉牌的人');const p=S.players.find(x=>x.id===S.sel);if(v<=(+A.bid||0))return toast('要比目前出價高');if(v>(+p?.coins||0))return toast(`${p?.name} 的養生幣不夠（只有 ${+p?.coins||0}）`);setA({bid:v,bidder:S.sel,phase:'live'})};
-  if(b.dataset.inc)return bidTo((+A.bid||0)+ +b.dataset.inc);
-  if(b.id==='aSet')return bidTo(+$('#aCustom').value||0);
+  if(b.id==='aOpen'){const gid=$('#aSel').value;if(!gid)return toast('先選一份禮物');const g=S.gifts.find(x=>x.id===gid);if(g?.extra)await put('gifts',gid,{...strip(g),hint:true});S.sel='';return setA({phase:'live',gid,round:Date.now(),bid:0,bidder:''})}
+  if(b.dataset.sel){S.sel=b.dataset.sel;aSig='';return renderAuction()}
+  if(b.dataset.inc){if(!S.sel)return toast('先點選要幫誰舉牌');return placeBid(S.sel,(top()?.amt||0)+ +b.dataset.inc)}
   if(b.dataset.ph)return setA({phase:b.dataset.ph});
-  if(b.id==='aCancel')return setA({phase:'idle',gid:'',bid:0,bidder:''});
-  if(b.id==='aSold'){if(!A.bidder)return toast('還沒有人出價');const g=S.gifts.find(x=>x.id===A.gid),p=S.players.find(x=>x.id===A.bidder);if(!g||!p)return;
-    await put('players',p.id,{...strip(p),coins:Math.max(0,(+p.coins||0)-(+A.bid||0))});
-    await put('gifts',g.id,{...strip(g),sold:true,winner:p.id,price:+A.bid||0});S.sel='';setA({phase:'sold'})}});
+  if(b.id==='aCancel')return setA({phase:'idle',gid:'',round:0,bid:0,bidder:''});
+  if(b.id==='aSold'){const t=top();if(!t)return toast('還沒有人出價');const g=S.gifts.find(x=>x.id===A.gid),p=S.players.find(x=>x.id===t.pid);if(!g||!p)return;
+    if((+p.coins||0)<t.amt)return toast(p.name+' 的養生幣已經不夠了');
+    await put('players',p.id,{...strip(p),coins:Math.max(0,(+p.coins||0)-t.amt)});
+    await put('gifts',g.id,{...strip(g),sold:true,winner:p.id,price:t.amt});S.sel='';setA({phase:'sold',bid:t.amt,bidder:p.id})}});
 function callout(t){const c=$('#call');if(!c)return;c.textContent=t;c.classList.remove('go');void c.offsetWidth;c.classList.add('go')}
 function soldShow(g,A){$('#ovlBox').innerHTML=`<svg class="gavel" viewBox="0 0 160 120" aria-hidden="true"><rect x="20" y="100" width="120" height="12" rx="6" fill="#7a4a2a"/><g class="hd"><rect x="104" y="20" width="10" height="80" rx="4" fill="#a8703f" transform="rotate(-45 110 100)"/><rect x="60" y="30" width="56" height="26" rx="8" fill="#c8102e" transform="rotate(-45 110 100)"/></g></svg>
   <div class="stamp">成交！</div><h3 style="margin-top:16px;font-size:24px">${esc(pname(A.bidder))} 得標神秘禮物 #${gno(g.id)}</h3>
@@ -600,7 +646,9 @@ route();toggleHost();renderAll();
 (async()=>{
   let db=null,user=null;const wait=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
   const gurl=((window.PARTY_CONFIG||{}).appsScript||'').trim(),forceLocal=/[?&]local=1/.test(location.search);
-  if(gurl&&!forceLocal){store=gasStore(gurl);mode='gas';await store.ready}
+  const fcfg=(window.PARTY_CONFIG||{}).firebase;
+  if(fcfg&&fcfg.projectId&&!forceLocal){try{store=await fireStore(fcfg);mode='gas'}catch(e){toast('Firebase 連線失敗：'+(e&&e.message||e),7000)}}
+  if(mode!=='gas'&&gurl&&!forceLocal){store=gasStore(gurl);mode='gas';await store.ready}
   if(mode!=='gas'&&!forceLocal&&window.claude&&typeof window.claude.use==='function'){
     [db,user]=await Promise.all([Promise.race([claude.use('db'),wait(10000)]).catch(()=>null),Promise.race([claude.use('user'),wait(10000)]).catch(()=>null)])}
   if(mode==='gas'){}else if(db){store=dbStore(db);mode='cloud'}else{store=localStore();mode='local'}
@@ -611,9 +659,9 @@ route();toggleHost();renderAll();
   toggleHost();
   store.sub('gifts',l=>{S.gifts=l;renderWall();renderGuess();renderAuction();renderMine()});
   store.sub('players',l=>{S.players=l;refreshHost();renderCoins();renderGuess();renderAuction();renderWall()});
-  store.sub('answers',l=>{S.answers=l;renderPlay()});
+  store.sub('answers',l=>{S.answers=l;renderPlay();renderAuction();S.loaded.a=1;if(S.loaded.s)S.animOK=true});
   store.sub('state',l=>{const a=l.find(x=>x.id==='auction'),g=l.find(x=>x.id==='guess');S.auction=a||{phase:'idle'};S.guess=g||{};
-    if(!S.animOK){lastPhase=S.auction.phase;lastBid=S.auction.bid}renderAuction();renderGuess();S.animOK=true});
+    if(!S.animOK){lastPhase=S.auction.phase;lastBid=S.auction.bid}renderAuction();renderGuess();S.loaded.s=1;if(S.loaded.a)S.animOK=true});
 })();
 }
 </script>
